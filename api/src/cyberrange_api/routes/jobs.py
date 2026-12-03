@@ -5,6 +5,8 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
+from cyberrange import find_spec, load_spec, validate_params
+
 from ..models import GenerateRequest, JobStatus, SpecID
 from ..runner import start_job
 from ..sink_policy import SinkNotAllowed, validate_sink
@@ -21,6 +23,16 @@ def create_job(req: GenerateRequest) -> JobStatus:
     try:
         validate_sink(req.sink)
     except SinkNotAllowed as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # 在建立 job 之前驗證:等到背景執行才失敗的話,呼叫端只會拿到 202。
+    try:
+        spec = load_spec(find_spec(req.vendor, req.product, req.version, req.log_type))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        validate_params(spec, req.params)
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     job_id = str(uuid.uuid4())
