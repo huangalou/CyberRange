@@ -30,6 +30,9 @@ class FieldSpec(BaseModel):
 
 class ParamSpec(BaseModel):
     default: Any = None
+    # 有列出時,傳入的值必須是其中之一;用在模式開關這類打錯字會靜默走到
+    # 預設分支的 param。未列出則不限制。
+    choices: Optional[list[Any]] = None
 
 
 class OcsfSpec(BaseModel):

@@ -252,6 +252,10 @@ def validate_params(spec: CatalogSpec, params: dict[str, Any] | None) -> None:
             f"{spec.version}/{spec.log_type}; declared params: {sorted(spec.params)}; "
             f"pinnable fields: {field_names}"
         )
+    for name, value in (params or {}).items():
+        allowed = spec.params[name].choices if name in spec.params else None
+        if allowed is not None and value not in allowed:
+            raise ValueError(f"param {name!r} must be one of {allowed}, got {value!r}")
     merged = {**spec.default_params(), **(params or {})}
     for fs in spec.fields:
         if fs.type == "datetime" and fs.name not in (params or {}):

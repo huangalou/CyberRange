@@ -170,6 +170,24 @@ params:
     # (combined has no %v equivalent). Kept here for parity with the CEF
     # sibling and for use in the path/referer pool templates only.
     default: "example.com"
+  # 路徑怎麼產生。normal(預設)用下面約 20 個固定選項;enumerate 改由
+  # enum_dirs x enum_names x enum_exts 組合(預設 12 x 20 x 6 = 1440 種),
+  # 模擬掃描器或自主代理的路徑枚舉。以「相異路徑數」計數的偵測要用
+  # enumerate,固定選項湊不到門檻。通常搭配釘住來源、回應碼與 --burst:
+  #   --burst 150/60s --param path_mode=enumerate \
+  #   --param client_pool=203.0.113.5 --param status=404
+  path_mode:
+    default: "normal"
+    choices: ["normal", "enumerate"]
+  enum_dirs:
+    default: ["/", "/admin/", "/api/", "/api/v1/", "/backup/", "/config/",
+              "/internal/", "/old/", "/static/", "/test/", "/uploads/", "/.git/"]
+  enum_names:
+    default: ["admin", "backup", "config", "console", "credentials", "database",
+              "debug", "dump", "env", "export", "index", "info", "login",
+              "manage", "private", "secret", "settings", "setup", "status", "users"]
+  enum_exts:
+    default: ["", ".php", ".bak", ".zip", ".json", ".sql"]
 
 fields:
   # $remote_addr — client IP.
@@ -197,7 +215,7 @@ fields:
     type: weighted_choice
     choices: { GET: 0.72, POST: 0.18, PUT: 0.03, DELETE: 0.02, HEAD: 0.04, OPTIONS: 0.01 }
 
-  - name: path
+  - name: path_normal
     type: weighted_choice
     choices:
       "/":                                                            0.16
@@ -217,6 +235,16 @@ fields:
       "/search?q=%3Cscript%3Ealert(1)%3C/script%3E":                  0.03
       "/?file=../../../../etc/passwd":                                0.02
       "/api/v2/upload":                                               0.01
+
+  # 實際寫進紀錄的路徑。釘住 path(--param path=/x)時不看 path_mode。
+  - name: path
+    type: template
+    template: >-
+      {%- if params.path_mode == "enumerate" -%}
+      {{ params.enum_dirs | random }}{{ params.enum_names | random }}{{ params.enum_exts | random }}
+      {%- else -%}
+      {{ path_normal }}
+      {%- endif -%}
 
   # HTTP version distribution — modern nginx defaults to HTTP/1.1, with
   # HTTP/2 growing on TLS-fronted vhosts. HTTP/1.0 lingers in legacy
