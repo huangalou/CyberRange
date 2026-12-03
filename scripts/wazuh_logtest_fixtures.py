@@ -2,14 +2,22 @@
 """Run tests/fixtures/wazuh-logtest/<set>/ against a live Wazuh manager.
 
 Each fixture dir carries expected.json ({fixtures: [{sample_file,
-phase3_must_fire, phase3_min_level, phase3_must_not_fire, phase2_observe}]}).
+phase3_must_fire, phase3_min_level, phase3_must_not_fire, phase2_observe,
+session_must_fire, session_must_not_fire}]}).
 The sample is piped through `wazuh-logtest` inside the manager container over
 ssh; Phase 2 decoder + fields and the Phase 3 rule are parsed back and compared.
+
+A sample may hold many lines. They go through one logtest session, so
+frequency/timeframe rules accumulate across them. The phase3_* keys look at the
+LAST line only; session_must_fire / session_must_not_fire look at every line
+(each listed rule id must / must not appear anywhere in the session).
 
     python scripts/wazuh_logtest_fixtures.py sophos-hmpa-prevent symantec-sep-sonar
     python scripts/wazuh_logtest_fixtures.py --all
     WAZUH_SSH=lab@192.0.2.10 WAZUH_DOCKER=/usr/local/bin/docker \
         WAZUH_CONTAINER=<manager-container> python scripts/... --all
+    WAZUH_SSH=local WAZUH_CONTAINER=<manager-container> python scripts/... --all
+        # manager container runs on this machine: no ssh, plain `docker exec`
 
 Exit code 1 if any fixture fails. Only Phase 3 (rule id / level) is pass-fail;
 phase2_observe and the top-level `decoder` name are reported, never enforced.
@@ -34,10 +42,18 @@ RX_KV = re.compile(r"^\t(\S+?): '(.*)'$")
 
 
 def logtest(sample: Path) -> dict:
-    cmd = ["ssh", SSH, f"{DOCKER} exec -i {CONTAINER} /var/ossec/bin/wazuh-logtest"]
+    if SSH == "local":
+        cmd = [DOCKER, "exec", "-i", CONTAINER, "/var/ossec/bin/wazuh-logtest"]
+    else:
+        cmd = ["ssh", SSH, f"{DOCKER} exec -i {CONTAINER} /var/ossec/bin/wazuh-logtest"]
     out = subprocess.run(cmd, input=sample.read_bytes(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode("utf-8", "replace")
-    phase, res = None, {"decoder": None, "fields": {}, "rule": None, "level": None, "description": None, "raw": out}
+    phase, res = None, {"decoder": None, "fields": {}, "rule": None, "level": None, "description": None, "raw": out,
+                   "rules_seen": []}
     for line in out.splitlines():
+        if line.startswith("**Phase 1"):  # 新的一筆事件:前一筆的規則不沿用
+            phase = 1
+            res.update(rule=None, level=None, description=None)
+            continue
         if line.startswith("**Phase 2"):
             phase = 2
             continue
@@ -56,6 +72,7 @@ def logtest(sample: Path) -> dict:
         elif phase == 3:
             if k == "id":
                 res["rule"] = int(v)
+                res["rules_seen"].append(int(v))
             elif k == "level":
                 res["level"] = int(v)
             elif k == "description":
@@ -79,6 +96,13 @@ def run_set(name: str, verbose: bool) -> tuple[int, int]:
             problems.append(f"fired {r['rule']} want one of {must}")
         if r["rule"] in fx.get("phase3_must_not_fire", []):
             problems.append(f"fired forbidden {r['rule']}")
+        seen = set(r["rules_seen"])
+        missing = [rid for rid in fx.get("session_must_fire", []) if rid not in seen]
+        if missing:
+            problems.append(f"session never fired {missing}")
+        forbidden = [rid for rid in fx.get("session_must_not_fire", []) if rid in seen]
+        if forbidden:
+            problems.append(f"session fired forbidden {forbidden}")
         if fx.get("phase3_min_level") is not None and (r["level"] or 0) < fx["phase3_min_level"]:
             problems.append(f"level {r['level']} < {fx['phase3_min_level']}")
         notes = []
