@@ -1,0 +1,38 @@
+<!--
+  Web 路徑枚舉:單一來源短時間內請求大量「不同」且回 4xx 的路徑。
+
+  掛點:內建 31101(Web server 400 error code)。存取紀錄需由 web-accesslog
+        decoder 解出 srcip / url / id。
+
+  level 必須高於內建 31151(同來源多筆 4xx,14 筆 / 90 秒,level 10):
+        頻率規則 fire 之後,它用到的事件不再給同 level 或更低 level 的頻率規則
+        計數。本規則若也是 level 10,31151 每 14 筆就先 fire 一次,本規則永遠
+        湊不到門檻(Wazuh 4.14.10 實測:40 個相異路徑也不 fire)。
+
+  <different_url /> 的實際語意:先前事件的 url 與「目前這筆」不同就算數,
+        不是「兩兩相異」。因此
+          - 21 個相異路徑        → fire(第 14 筆被 31151 收走,所以是 21 不是 20)
+          - 同一路徑重複 40 次   → 不 fire
+          - 3 個路徑循環 60 次   → 會 fire(約第 31 筆) ← 不是相異值計數
+        本規則是「路徑枚舉」的近似,不是 distinct count。
+
+  不計入的事件:被 31101 的其他子規則收走的 4xx(例如內建 31516 可疑副檔名、
+        站台自訂的敏感路徑規則)最後命中的不是 31101,不會被本規則計數。
+        回 2xx / 3xx 的請求不在 31101 底下,也不計。
+
+  rule id 100045 只是範例,請換成自己環境 local 區段(100000 以上)的空號。
+-->
+<group name="web,recon,">
+
+  <rule id="100045" level="11" frequency="20" timeframe="60">
+    <if_matched_sid>31101</if_matched_sid>
+    <same_source_ip />
+    <different_url />
+    <description>Web 路徑枚舉:$(srcip) 在 60 秒內請求 20 個以上不同且回 4xx 的路徑</description>
+    <mitre>
+      <id>T1595.003</id>
+    </mitre>
+    <group>web_scan,path_enum,</group>
+  </rule>
+
+</group>

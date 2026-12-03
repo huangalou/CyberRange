@@ -128,6 +128,13 @@ detections:
       level: 6                      # path_mode=enumerate it takes ~20% of 404s
                                     # away from 31101, so they do not count
                                     # toward 31151 (live-fire 2026-12-03)
+    - rule_id: 100045               # NOT built in — SIEM-side patch in
+      level: 11                     # deploy/wazuh-rule-patch/ (example id).
+                                    # Path enumeration: >=20 4xx with a url
+                                    # different from the current one, same
+                                    # source, 60 s. Exercise with
+                                    # path_mode=sweep; fixture set
+                                    # tests/fixtures/wazuh-logtest/nginx-path-enumeration
     - rule_id: 31120                # 5xx server error
       level: 6
     - rule_id: 31161                # multi-501 from same source

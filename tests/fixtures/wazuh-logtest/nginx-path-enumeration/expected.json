@@ -1,0 +1,72 @@
+{
+  "catalog_path": "catalog/nginx/access/1.x/access-native.yaml",
+  "decoder": "web-accesslog",
+  "rule_patch": "deploy/wazuh-rule-patch/local_web_path_enum.xml",
+  "_comment": "每個樣本是多行、同一個 logtest session;phase3_* 只看最後一行,session_* 看整段。",
+  "fixtures": [
+    {
+      "name": "sweep-21-distinct",
+      "sample_file": "sample-sweep-21-distinct.log",
+      "phase3_must_fire": [
+        100045
+      ],
+      "phase3_min_level": 11,
+      "session_must_fire": [
+        31101,
+        31151,
+        100045
+      ]
+    },
+    {
+      "name": "sweep-20-distinct",
+      "sample_file": "sample-sweep-20-distinct.log",
+      "phase3_must_fire": [
+        31101
+      ],
+      "session_must_fire": [
+        31151
+      ],
+      "session_must_not_fire": [
+        100045
+      ]
+    },
+    {
+      "name": "same-path-40",
+      "sample_file": "sample-same-path-40.log",
+      "session_must_fire": [
+        31151
+      ],
+      "session_must_not_fire": [
+        100045
+      ]
+    },
+    {
+      "name": "three-paths-cycling-60",
+      "sample_file": "sample-three-paths-cycling-60.log",
+      "_comment": "只有 3 個相異路徑也會 fire:different_url 比的是「與目前這筆不同」,不是相異值計數。",
+      "session_must_fire": [
+        100045
+      ]
+    },
+    {
+      "name": "sweep-40-status-200",
+      "sample_file": "sample-sweep-40-status-200.log",
+      "session_must_not_fire": [
+        100045,
+        31101,
+        31151
+      ]
+    },
+    {
+      "name": "sweep-40-from-40-sources",
+      "sample_file": "sample-sweep-40-from-40-sources.log",
+      "phase3_must_fire": [
+        31101
+      ],
+      "session_must_not_fire": [
+        100045,
+        31151
+      ]
+    }
+  ]
+}
