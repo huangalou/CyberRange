@@ -5,7 +5,7 @@ Decoder(Phase 2 `name`): `web-accesslog`(內建)
 規則: `deploy/wazuh-rule-patch/local_web_path_enum.xml`(100045,SIEM 端,需先套用)
 
 與其他 fixture 組不同,這組的每個樣本是**多行**:整個檔案走同一個 logtest
-session,頻率規則才累計得起來。`phase3_*` 只看最後一行,`session_must_fire` /
+session,頻率規則才累計得起來。`phase3_*` 看 session 裡最後一次命中的規則(通常就是最後一行),`session_must_fire` /
 `session_must_not_fire` 看整段。
 
 > logtest 以送進來的當下計時,整個檔案在一秒內跑完,所以這組驗的是「計數條件」,

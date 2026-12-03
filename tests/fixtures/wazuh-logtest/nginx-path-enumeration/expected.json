@@ -2,7 +2,7 @@
   "catalog_path": "catalog/nginx/access/1.x/access-native.yaml",
   "decoder": "web-accesslog",
   "rule_patch": "deploy/wazuh-rule-patch/local_web_path_enum.xml",
-  "_comment": "每個樣本是多行、同一個 logtest session;phase3_* 只看最後一行,session_* 看整段。",
+  "_comment": "每個樣本是多行、同一個 logtest session;phase3_* 看最後一次命中的規則,session_* 看整段。",
   "fixtures": [
     {
       "name": "sweep-21-distinct",

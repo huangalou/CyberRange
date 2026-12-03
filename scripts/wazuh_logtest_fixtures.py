@@ -9,8 +9,10 @@ ssh; Phase 2 decoder + fields and the Phase 3 rule are parsed back and compared.
 
 A sample may hold many lines. They go through one logtest session, so
 frequency/timeframe rules accumulate across them. The phase3_* keys look at the
-LAST line only; session_must_fire / session_must_not_fire look at every line
-(each listed rule id must / must not appear anywhere in the session).
+last rule that fired in the session (normally the last line; a trailing line
+that matches no rule keeps the previous one). session_must_fire /
+session_must_not_fire look at every line: each listed rule id must / must not
+appear anywhere in the session.
 
     python scripts/wazuh_logtest_fixtures.py sophos-hmpa-prevent symantec-sep-sonar
     python scripts/wazuh_logtest_fixtures.py --all
@@ -50,10 +52,6 @@ def logtest(sample: Path) -> dict:
     phase, res = None, {"decoder": None, "fields": {}, "rule": None, "level": None, "description": None, "raw": out,
                    "rules_seen": []}
     for line in out.splitlines():
-        if line.startswith("**Phase 1"):  # 新的一筆事件:前一筆的規則不沿用
-            phase = 1
-            res.update(rule=None, level=None, description=None)
-            continue
         if line.startswith("**Phase 2"):
             phase = 2
             continue
