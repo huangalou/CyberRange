@@ -79,9 +79,21 @@ def _render_field(
     params: dict[str, Any],
     prior: dict[str, str],
     at: datetime | None = None,
+    counters: dict[str, int] | None = None,
 ) -> str:
     extras = fs.model_dump(exclude={"name", "type"})
     t = fs.type
+
+    if t == "sequence":
+        # 每產生一筆就遞增;counters 由呼叫端(spec)持有,是引擎裡唯一刻意保留的狀態。
+        step = int(extras.get("step", 1))
+        if step == 0:
+            raise ValueError(f"sequence field {fs.name!r}: step must not be 0")
+        if counters is None:
+            raise ValueError(f"sequence field {fs.name!r} needs a counter store")
+        n = counters.get(fs.name, 0)
+        counters[fs.name] = n + 1
+        return str(int(extras.get("start", 0)) + n * step)
 
     if t == "fixed":
         return str(extras["value"])
@@ -282,7 +294,9 @@ def render_one(
         if fs.name in pins:
             rendered[fs.name] = str(pins[fs.name])
         else:
-            rendered[fs.name] = _render_field(fs, merged, rendered, at)
+            rendered[fs.name] = _render_field(
+                fs, merged, rendered, at, spec._sequence_counters
+            )
 
     ctx: dict[str, Any] = {**rendered, "params": merged}
 

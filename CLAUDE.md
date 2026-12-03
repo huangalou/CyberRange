@@ -22,7 +22,7 @@ CyberRange 本身**不做偵測**，只負責產生「打進 SIEM 的東西」�
 
 每個廠牌 / 產品 / 版本 / log type 一份 YAML，描述格式骨架、欄位 schema、對應 OCSF class。目前 schema **v4**，主要 block：
 
-- `fields` — 欄位定義，`generator` 支援 `pool` / `faker` / `fixed` / `sequence` / `weighted_choice`
+- `fields` — 欄位定義，`generator` 支援 `pool` / `faker` / `fixed` / `sequence` / `weighted_choice`（`sequence` 是每筆遞增的計數器，計數跟著載入的 spec 走）
 - `ocsf` — OCSF class / category 對映（可選）
 - `cef_header` / `cef_mapping` — CEF header 組成與 extension 欄位對映（僅 CEF-wrapped catalog 需要）
 - `detections` — `wazuh` / `sigma` / `elk_detection` 三軸，紀錄對應的偵測規則 id
