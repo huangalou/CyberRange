@@ -124,6 +124,10 @@ detections:
     - rule_id: 31141                # nginx-specific 499 ignore
     - rule_id: 31151                # multi-4xx from same source (14/90s)
       level: 10
+    - rule_id: 31516                # suspicious URL (.bak/.sql/.zip …); in
+      level: 6                      # path_mode=enumerate it takes ~20% of 404s
+                                    # away from 31101, so they do not count
+                                    # toward 31151 (live-fire 2026-12-03)
     - rule_id: 31120                # 5xx server error
       level: 6
     - rule_id: 31161                # multi-501 from same source

@@ -47,3 +47,34 @@ def test_pinned_path_wins_over_enumerate_mode():
 def test_unknown_path_mode_is_rejected_instead_of_falling_back_to_normal():
     with pytest.raises(ValueError, match="'path_mode' must be one of .*'enumerate'.*got 'enumrate'"):
         render_one(SPEC, {"path_mode": "enumrate"})
+
+
+# ── CEF-wrapped sibling:同一個模式,路徑落在 CEF 的 request= ──
+
+CEF_SPEC = load_spec(find_spec("nginx", "access", "1.x", "cef.access"))
+CEF_REQUEST_RE = re.compile(r" request=(?P<path>\S+) requestClientApplication=")
+
+
+def _cef_paths(params: dict, count: int) -> list[str]:
+    return [CEF_REQUEST_RE.search(render_one(CEF_SPEC, params)).group("path") for _ in range(count)]
+
+
+def test_cef_default_mode_keeps_the_fixed_path_choices():
+    assert len(set(_cef_paths({}, 400))) <= 20
+
+
+def test_cef_enumerate_mode_yields_many_distinct_paths_with_pinned_source_and_status():
+    params = {"path_mode": "enumerate", "src_pool": "192.0.2.42", "http_status": "404"}
+    lines = [render_one(CEF_SPEC, params) for _ in range(300)]
+    paths = {CEF_REQUEST_RE.search(line).group("path") for line in lines}
+    assert len(paths) >= 150
+    assert all("cs1=404 " in line and line.endswith(" src=192.0.2.42") for line in lines)
+
+
+def test_cef_pinned_url_wins_over_enumerate_mode():
+    assert set(_cef_paths({"path_mode": "enumerate", "http_url": "/pinned"}, 20)) == {"/pinned"}
+
+
+def test_cef_unknown_path_mode_is_rejected():
+    with pytest.raises(ValueError, match="'path_mode' must be one of"):
+        render_one(CEF_SPEC, {"path_mode": "enumrate"})
