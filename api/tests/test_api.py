@@ -167,7 +167,8 @@ def test_generate_to_file_completes(tmp_path: Path):
     assert all(l.split()[0].count(".") == 3 for l in lines)
 
 
-def test_generate_invalid_spec_marks_failed(tmp_path: Path):
+def test_generate_invalid_spec_is_rejected_before_a_job_is_created(tmp_path: Path):
+    before = len(client.get("/jobs").json())
     r = client.post(
         "/generate",
         json={
@@ -179,11 +180,10 @@ def test_generate_invalid_spec_marks_failed(tmp_path: Path):
             "sink": f"file://{tmp_path / 'x.log'}",
         },
     )
-    # endpoint accepts the job; failure surfaces in status
-    assert r.status_code == 202
-    final = _wait_job(r.json()["id"])
-    assert final["status"] == "failed"
-    assert "FileNotFoundError" in (final["error"] or "")
+    # 不存在的 spec 在送出時就回報,不建立注定失敗的 job
+    assert r.status_code == 404
+    assert "nope/missing/0.0/none" in r.json()["detail"]
+    assert len(client.get("/jobs").json()) == before
 
 
 def test_jobs_list_grows():
