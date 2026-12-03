@@ -150,6 +150,24 @@ params:
     default: ["192.0.2.42", "192.0.2.60", "192.0.2.61", "192.0.2.91"]
   vhost_pool:
     default: ["victim.example.com", "app.example.lab", "api.example.lab"]
+  # 路徑怎麼產生,與 native sibling(access-native.yaml)同一套。normal(預設)
+  # 用下面的固定選項;enumerate 改由 enum_dirs x enum_names x enum_exts 組合
+  # (預設 12 x 20 x 6 = 1440 種),給以「相異路徑數」計數的偵測用。通常搭配
+  # 釘住來源、回應碼與 --burst:
+  #   --burst 150/60s --param path_mode=enumerate \
+  #   --param src_pool=192.0.2.42 --param http_status=404
+  path_mode:
+    default: "normal"
+    choices: ["normal", "enumerate"]
+  enum_dirs:
+    default: ["/", "/admin/", "/api/", "/api/v1/", "/backup/", "/config/",
+              "/internal/", "/old/", "/static/", "/test/", "/uploads/", "/.git/"]
+  enum_names:
+    default: ["admin", "backup", "config", "console", "credentials", "database",
+              "debug", "dump", "env", "export", "index", "info", "login",
+              "manage", "private", "secret", "settings", "setup", "status", "users"]
+  enum_exts:
+    default: ["", ".php", ".bak", ".zip", ".json", ".sql"]
 
 fields:
   # local0.notice = 16*8+5 = 133, matches the injection test harness's
@@ -199,7 +217,7 @@ fields:
   # CEF `request` = URL path + query string. The injection test
   # harness uses this as the SQLi/XSS payload carrier — same key the ECS pipeline
   # copies to url.original.
-  - name: http_url
+  - name: http_url_normal
     type: weighted_choice
     choices:
       "/":                                          0.18
@@ -214,6 +232,16 @@ fields:
       "/api/v1/orders/123":                         0.10
       "/static/main.css":                           0.10
       "/healthz":                                   0.05
+
+  # 實際寫進 request= 的路徑。釘住 http_url(--param http_url=/x)時不看 path_mode。
+  - name: http_url
+    type: template
+    template: >-
+      {%- if params.path_mode == "enumerate" -%}
+      {{ params.enum_dirs | random }}{{ params.enum_names | random }}{{ params.enum_exts | random }}
+      {%- else -%}
+      {{ http_url_normal }}
+      {%- endif -%}
 
   # cs1 = responseCode in the injection test harness's vocabulary. Pipeline
   # copies to labels.custom1 (NOT to http.response.status_code — open

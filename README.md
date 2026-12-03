@@ -75,6 +75,18 @@ cyberrange gen \
   --sink udp://192.0.2.10:514
 ```
 
+```bash
+# Path enumeration: 150 distinct-ish paths from one source in 60 s, all 404,
+# to exercise rules that count distinct URLs rather than events
+cyberrange gen \
+  --vendor nginx --product access --version 1.x --log-type access.combined \
+  --burst 150/60s --param path_mode=enumerate \
+  --param client_pool=203.0.113.5 --param status=404 \
+  --sink udp://192.0.2.10:514
+```
+
+> `path_mode=enumerate` (nginx `access.combined` and its `cef.access` sibling) builds each path from `enum_dirs` × `enum_names` × `enum_exts` (1,440 combinations by default, all three overridable) instead of the ~20 fixed paths of the default `normal` mode. Paths are drawn at random, so expect a few repeats: 150 events give roughly 140 distinct paths.
+
 > A `--param` key is either a param the catalog declares (`src_cidr`, `dst_pool`, …) or the name of any field in the catalog (`dstport`, `action`, …), which pins that field to a fixed value instead of running its generator (when a name is both, the declared param wins). A pinned value is emitted verbatim, so keep it valid for the log format. A key that is neither is rejected, listing the valid names — a silently ignored typo would send events that do not match the condition you meant to test.
 
 > `--param` values are strings, with one exception: a value starting with `[` or `{` is parsed as a JSON list/dict (as in `kind_weights` above). If it is not valid JSON it is kept as a plain string, so quote the whole `key=value` to stop the shell from eating the JSON quotes.
