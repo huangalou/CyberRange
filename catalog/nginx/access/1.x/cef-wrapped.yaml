@@ -158,7 +158,11 @@ params:
   #   --param src_pool=192.0.2.42 --param http_status=404
   path_mode:
     default: "normal"
-    choices: ["normal", "enumerate"]
+    choices: ["normal", "enumerate", "sweep"]
+  # sweep:與 enumerate 同一組清單,但依序走訪、不隨機 —— 檔名變最快、目錄
+  # 次之、副檔名最慢,走完全部組合(預設 1440)才重複。每次執行都是同一個
+  # 順序,用在需要「剛好 N 個相異路徑」的邊界測試。預設清單的前 220 筆不含
+  # 副檔名、也不在 /.git/ 底下。
   enum_dirs:
     default: ["/", "/admin/", "/api/", "/api/v1/", "/backup/", "/config/",
               "/internal/", "/old/", "/static/", "/test/", "/uploads/", "/.git/"]
@@ -233,12 +237,21 @@ fields:
       "/static/main.css":                           0.10
       "/healthz":                                   0.05
 
+  # sweep 模式用的序號,每筆事件加一。
+  - name: path_seq
+    type: sequence
+
   # 實際寫進 request= 的路徑。釘住 http_url(--param http_url=/x)時不看 path_mode。
   - name: http_url
     type: template
     template: >-
       {%- if params.path_mode == "enumerate" -%}
       {{ params.enum_dirs | random }}{{ params.enum_names | random }}{{ params.enum_exts | random }}
+      {%- elif params.path_mode == "sweep" -%}
+      {%- set i = path_seq | int -%}
+      {%- set nn = params.enum_names | length -%}
+      {%- set nd = params.enum_dirs | length -%}
+      {{ params.enum_dirs[(i // nn) % nd] }}{{ params.enum_names[i % nn] }}{{ params.enum_exts[(i // (nn * nd)) % (params.enum_exts | length)] }}
       {%- else -%}
       {{ http_url_normal }}
       {%- endif -%}

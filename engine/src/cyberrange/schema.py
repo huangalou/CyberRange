@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 
 class FieldSpec(BaseModel):
@@ -230,6 +230,10 @@ class CatalogSpec(BaseModel):
     # overrides). `cef_header` is exposed to Jinja as {{cef_header.X}}.
     cef_header:  Optional[CefHeader]              = None
     cef_mapping: Optional[list[CefMappingEntry]]  = None
+
+    # sequence 欄位的計數器(欄位名 → 已產生的筆數)。跟著這個 spec 物件走:
+    # 重新載入 catalog(每次 CLI 執行、每個 API job)就從頭開始。
+    _sequence_counters: dict[str, int] = PrivateAttr(default_factory=dict)
 
     def default_params(self) -> dict[str, Any]:
         return {k: v.default for k, v in self.params.items()}

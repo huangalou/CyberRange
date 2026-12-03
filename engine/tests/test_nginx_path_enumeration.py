@@ -78,3 +78,45 @@ def test_cef_pinned_url_wins_over_enumerate_mode():
 def test_cef_unknown_path_mode_is_rejected():
     with pytest.raises(ValueError, match="'path_mode' must be one of"):
         render_one(CEF_SPEC, {"path_mode": "enumrate"})
+
+
+# ── sweep:依序走訪組合,不重複;相異值計數的邊界測試用 ──
+
+
+def _fresh(log_type: str):
+    return load_spec(find_spec("nginx", "access", "1.x", log_type))
+
+
+def test_sweep_mode_never_repeats_a_path_within_the_combination_space():
+    spec = _fresh("access.combined")
+    paths = [REQUEST_RE.search(render_one(spec, {"path_mode": "sweep"})).group("path") for _ in range(1440)]
+    assert len(set(paths)) == 1440
+
+
+def test_sweep_mode_is_reproducible_across_loads():
+    runs = []
+    for _ in range(2):
+        spec = _fresh("access.combined")
+        runs.append([REQUEST_RE.search(render_one(spec, {"path_mode": "sweep"})).group("path") for _ in range(30)])
+    assert runs[0] == runs[1]
+
+
+def test_sweep_mode_starts_with_extensionless_paths_outside_dot_git():
+    # 前 220 筆不含副檔名、也不在 /.git/ 底下:只會落在一般的 4xx 規則,
+    # 不會被「可疑副檔名」或「敏感路徑探測」類規則分走。
+    spec = _fresh("access.combined")
+    paths = [REQUEST_RE.search(render_one(spec, {"path_mode": "sweep"})).group("path") for _ in range(220)]
+    assert all("." not in p for p in paths)
+
+
+def test_sweep_mode_wraps_around_after_the_last_combination():
+    spec = _fresh("access.combined")
+    small = {"path_mode": "sweep", "enum_dirs": ["/"], "enum_names": ["a", "b"], "enum_exts": [""]}
+    paths = [REQUEST_RE.search(render_one(spec, small)).group("path") for _ in range(5)]
+    assert paths == ["/a", "/b", "/a", "/b", "/a"]
+
+
+def test_cef_sweep_mode_never_repeats_a_path():
+    spec = _fresh("cef.access")
+    paths = [CEF_REQUEST_RE.search(render_one(spec, {"path_mode": "sweep"})).group("path") for _ in range(300)]
+    assert len(set(paths)) == 300
