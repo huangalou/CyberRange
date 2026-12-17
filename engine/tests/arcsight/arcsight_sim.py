@@ -332,6 +332,8 @@ def after_proc_kv(line: str) -> tuple[str, str | None]:
 # kind: regex | kv | cef | json | na
 SPEC: dict[str, dict] = {
     "apache/httpd/2.4/access-combined": dict(kind="regex", file="apache/apache_access_file.sdkrfilereader.properties", pre=raw),
+    "apache/httpd/2.4/error": dict(kind="regex", file="apache/apache_error_file.sdkrfilereader.properties", pre=raw),
+    "apache/httpd/2.4/error-syslog": dict(kind="regex", file="syslog/syslog.subagent.sdkrfilereader.properties", pre=syslog_split),
     "aws/cloudtrail/2.0/credential-abuse-teampcp": dict(kind="json", files=["amazon_cloudtrail/common.jsonparser.properties", "amazon_cloudtrail/default_service.jsonparser.properties"]),
     "cisco/asa/9.18/connection": dict(kind="regex", file="ciscopix/ciscopix.subagent.sdkrfilereader.properties", pre=after_host),
     "cisco/firepower/7.x/intrusion-event": dict(kind="regex", file="ciscopix/ciscopix.subagent.sdkrfilereader.properties", pre=after_host, alt="sourcefire/sourcefire.subagent.sdkrfilereader.properties"),
