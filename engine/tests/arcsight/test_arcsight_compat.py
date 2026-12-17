@@ -35,10 +35,12 @@ EXPECT: dict[str, tuple[str, str]] = {
     # ── PARTIAL: some samples land on a specific pattern, the rest fall through ──
     "cisco/firepower/7.x/intrusion-event": ("PARTIAL", "only the fmc_unified wire variant carries the InstanceID prefix ArcSight 430001 requires; ftd_device/sfims_legacy are real wires ArcSight 8.5.2 lacks"),
     "citrix/netscaler/13.x/waf-violation-native": ("PARTIAL", "check-class violations with the leading URL token hit specific patterns; a minority falls to pattern 77"),
+    "apache/httpd/2.4/error": ("PARTIAL", "apache_error_file's top regex only takes the threaded `[pid N:tid M]` (prefork's `[pid N]` stays in Message); its notice patterns cover `resuming`, `caught SIGTERM`, an argument-less `Command line`, and ONE crash pattern hard-coded to `signal Aborted (6)` — other lines keep only the top-level tokens (name = message)"),
     "linux/openssh/9.x/auth-failure": ("PARTIAL", "ArcSight syslog pattern 84 hard-codes `port (65140|33346|57104)` — `Invalid user X from IP port N` with any other port cannot fullmatch (parser defect)"),
     "symantec/endpoint-protection/14.x/sonar-detect": ("PARTIAL", "long-label sibling (14.3 RU) hits pattern #66; short-label sibling (Elastic fixture) only has catch-all #90"),
     # ── CATCH-ALL / FAIL: vendor wire is newer than the 8.5.2 parser ──
     "symantec/endpoint-protection/14.x/av-detect": ("CATCH-ALL", "SEP 14 Risk Log emits positional file path; ArcSight patterns 60/87 require a `File path:` label (parser lags SEP 14 wire)"),
+    "apache/httpd/2.4/error-syslog": ("FAIL", "generic syslog submessage for `httpd` (#85) has only appliance-style patterns, none for Apache 2.4 error lines; per its top-level mappings the connector still sends the event with vendor/product Unix and name = message body. The simulator cannot compile that top regex (\\p{Z}), so it reports FAIL"),
     "f-secure/policy-manager/15.x/av-detect-native": ("FAIL", "bundle only ships the Policy Manager *file* format (TrapNumber=…); syslog `F-Secure: Virus Alert!` has no parser"),
     "sophos/endpoint/xg/av-detect": ("FAIL", "Sophos Central SIEM natively emits `severity=medium` + underscore keys; ArcSight `severity` is Integer-typed"),
     "sophos/endpoint/xg/hmpa-prevent": ("FAIL", "same Sophos Central native wire as av-detect"),
@@ -73,7 +75,9 @@ def test_baseline_totals_do_not_regress():
     # 2026-09-07 baseline: OK 30 / WARN 1 / PARTIAL 4 / CATCH-ALL 1 / FAIL 3 / N/A 18 (57 catalogs)
     # 2026-11-15: OK 35 / WARN 1 / PARTIAL 4 / CATCH-ALL 1 / FAIL 3 / N/A 20 (64 catalogs)
     # 2026-11-15: OK 43 / WARN 2 / PARTIAL 4 / CATCH-ALL 1 / FAIL 3 / N/A 22 (75 catalogs)
-    assert counts["FAIL"] <= 3, counts
+    # 2026-12-18: OK 44 / WARN 2 / PARTIAL 5 / CATCH-ALL 1 / FAIL 4 / N/A 22 (78 catalogs)
+    #   +1 PARTIAL apache error (file), +1 FAIL apache error.syslog — new wires, see EXPECT
+    assert counts["FAIL"] <= 4, counts
     assert counts["CATCH-ALL"] <= 1, counts
     assert counts["OK"] >= 43, counts
     assert sum(counts.values()) == len(_catalogs()), counts
