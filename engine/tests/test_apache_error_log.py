@@ -14,6 +14,7 @@ from cyberrange import find_spec, load_spec, render_one
 
 FILE = load_spec(find_spec("apache", "httpd", "2.4", "error"))
 SYSLOG = load_spec(find_spec("apache", "httpd", "2.4", "error.syslog"))
+LOGGER = load_spec(find_spec("apache", "httpd", "2.4", "error.logger"))
 
 FILE_RE = re.compile(
     r"\[(?P<ts>\w{3} \w{3} \d{2} \d{2}:\d{2}:\d{2}\.\d{6} \d{4})\] "
@@ -25,6 +26,13 @@ SYSLOG_RE = re.compile(
     r"(?P<tag>[^\[\s]+)\[(?P<hpid>\d+)\]: "
     r"\[(?P<module>[a-z_]+):(?P<level>[a-z]+)\] "
     r"\[pid (?P<pid>\d+)(?::tid (?P<tid>\d+))?\] (?P<rest>.*)"
+)
+
+# ErrorLog "| /usr/bin/logger -t apache_error_log":Apache 照寫檔格式寫進管線,
+# logger 不帶 -i 就不加 PID,預設 user.notice
+LOGGER_RE = re.compile(
+    r"<(?P<pri>\d+)>(?P<hts>\w{3} \d{2} \d{2}:\d{2}:\d{2}) (?P<host>\S+) "
+    r"(?P<tag>[^\s:\[]+): (?P<line>.*)"
 )
 
 # x86_64 / aarch64 Linux 的訊號編號
@@ -188,3 +196,44 @@ def test_syslog_and_file_share_the_message_text() -> None:
 def test_default_mix_emits_crashes_and_lifecycle_messages() -> None:
     tags = {re.search(r"AH\d{5}", render_one(FILE))[0] for _ in range(400)}
     assert {"AH00052", "AH00051", "AH00124", "AH00094"} <= tags
+
+
+def _logger(params: dict | None = None) -> tuple[re.Match, re.Match]:
+    line = render_one(LOGGER, params)
+    outer = LOGGER_RE.fullmatch(line)
+    assert outer, line
+    inner = FILE_RE.fullmatch(outer["line"])
+    assert inner, outer["line"]
+    return outer, inner
+
+
+def test_logger_pipe_every_kind_wraps_the_file_layout() -> None:
+    for _ in range(300):
+        _logger()
+
+
+def test_logger_pipe_uses_the_documented_tag_without_pid() -> None:
+    outer, _ = _logger({"kind": "child_crash"})
+    assert outer["tag"] == "apache_error_log"
+    assert "[" not in outer["tag"]
+
+
+def test_logger_pipe_priority_is_fixed_user_notice_by_default() -> None:
+    for kind in ("child_crash", "redirect_limit"):
+        outer, inner = _logger({"kind": kind})
+        assert int(outer["pri"]) == 1 * 8 + 5, kind  # logger 預設 user.notice,不看 Apache 的等級
+    outer, _ = _logger({"pri": 158})  # 原廠手冊的範例 -p local3.info
+    assert outer["pri"] == "158"
+
+
+def test_logger_pipe_carries_the_same_message_as_the_file() -> None:
+    params = {"kind": "child_crash", "signal": "SIGFPE", "child_pid": 5202, "mpm": "prefork"}
+    _, inner = _logger(params)
+    assert inner["rest"] == _file(params)["rest"] == (
+        "AH00052: child pid 5202 exit signal Arithmetic exception (8)")
+    assert inner["tid"] is None
+
+
+def test_logger_pipe_host_and_tag_can_be_pinned() -> None:
+    outer, _ = _logger({"hostname": "web-03", "tag": "apache_error_log_vh1"})
+    assert (outer["host"], outer["tag"]) == ("web-03", "apache_error_log_vh1")
