@@ -79,6 +79,7 @@ def test_baseline_totals_do_not_regress():
     # 2026-12-18: OK 44 / WARN 2 / PARTIAL 5 / CATCH-ALL 1 / FAIL 4 / N/A 22 (78 catalogs)
     #   +1 PARTIAL apache error (file), +1 FAIL apache error.syslog — new wires, see EXPECT
     # 2026-12-18: + apache error.logger (logger -t apache_error_log pipe) → PARTIAL 6 (79 catalogs)
+    # 2026-12-18: + apache access.logger (logger -t apache_access_log pipe) → OK 45 (80 catalogs)
     assert counts["FAIL"] <= 4, counts
     assert counts["CATCH-ALL"] <= 1, counts
     assert counts["OK"] >= 43, counts
