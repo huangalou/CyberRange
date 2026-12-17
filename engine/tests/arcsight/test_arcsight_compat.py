@@ -36,6 +36,7 @@ EXPECT: dict[str, tuple[str, str]] = {
     "cisco/firepower/7.x/intrusion-event": ("PARTIAL", "only the fmc_unified wire variant carries the InstanceID prefix ArcSight 430001 requires; ftd_device/sfims_legacy are real wires ArcSight 8.5.2 lacks"),
     "citrix/netscaler/13.x/waf-violation-native": ("PARTIAL", "check-class violations with the leading URL token hit specific patterns; a minority falls to pattern 77"),
     "apache/httpd/2.4/error": ("PARTIAL", "apache_error_file's top regex only takes the threaded `[pid N:tid M]` (prefork's `[pid N]` stays in Message); its notice patterns cover `resuming`, `caught SIGTERM`, an argument-less `Command line`, and ONE crash pattern hard-coded to `signal Aborted (6)` — other lines keep only the top-level tokens (name = message)"),
+    "apache/httpd/2.4/error-logger": ("PARTIAL", "the Apache syslog sub-parser takes the `apache_error_log:` tag (vendor Apache, name = message) but its error-log patterns are 2.2-era; only a few 2.4 lines (e.g. resuming, some core:error) hit a specific pattern"),
     "linux/openssh/9.x/auth-failure": ("PARTIAL", "ArcSight syslog pattern 84 hard-codes `port (65140|33346|57104)` — `Invalid user X from IP port N` with any other port cannot fullmatch (parser defect)"),
     "symantec/endpoint-protection/14.x/sonar-detect": ("PARTIAL", "long-label sibling (14.3 RU) hits pattern #66; short-label sibling (Elastic fixture) only has catch-all #90"),
     # ── CATCH-ALL / FAIL: vendor wire is newer than the 8.5.2 parser ──
@@ -77,6 +78,7 @@ def test_baseline_totals_do_not_regress():
     # 2026-11-15: OK 43 / WARN 2 / PARTIAL 4 / CATCH-ALL 1 / FAIL 3 / N/A 22 (75 catalogs)
     # 2026-12-18: OK 44 / WARN 2 / PARTIAL 5 / CATCH-ALL 1 / FAIL 4 / N/A 22 (78 catalogs)
     #   +1 PARTIAL apache error (file), +1 FAIL apache error.syslog — new wires, see EXPECT
+    # 2026-12-18: + apache error.logger (logger -t apache_error_log pipe) → PARTIAL 6 (79 catalogs)
     assert counts["FAIL"] <= 4, counts
     assert counts["CATCH-ALL"] <= 1, counts
     assert counts["OK"] >= 43, counts
