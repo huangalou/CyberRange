@@ -1,0 +1,157 @@
+vendor: apache
+product: httpd
+version: "2.4"
+log_type: error.syslog
+description: |
+  Apache HTTP Server 2.4 error log sent to syslog (`ErrorLog syslog`,
+  `ErrorLog syslog:<facility>` or `ErrorLog syslog:<facility>:<tag>`)
+  with no `ErrorLogFormat`, as a local syslog daemon forwards it over
+  RFC3164. Same messages as the sibling catalog `error` (see its
+  description for the field-by-field source references); only the framing
+  differs.
+
+  Source-of-truth (fetched 2026-12-18):
+    - core directive ErrorLog — syntax `syslog[:[facility][:tag]]`; default
+      facility local7; the tag defaults to "the Apache binary name, httpd
+      in most cases":
+        https://httpd.apache.org/docs/2.4/mod/core.html#errorlog
+    - server/log.c (2.4.x branch):
+        https://github.com/apache/httpd/blob/2.4.x/server/log.c
+        - do_errorlog_default() "automatically omits the timestamp if
+          logging to syslog": the line starts at `[<module>:<level>]`.
+        - open_error_log(): openlog(tag, LOG_NDELAY|LOG_CONS|LOG_PID,
+          facility); the default tag is ap_server_argv0, which server/main.c
+          sets to the basename of argv[0] — `httpd` on RHEL-family and source
+          builds, `apache2` on Debian/Ubuntu. LOG_PID puts the pid of the
+          process that logged into the header.
+        - write_logline(): syslog(level, "%.*s", …) — the APLOG level is the
+          syslog severity, so PRI = facility * 8 + level (notice 5, err 3).
+        - With syslog, LogLevel also filters notice-level messages (for a
+          file they are always written), so the crash lines below only
+          reach syslog when LogLevel is notice or more verbose for core.
+          (core.html LogLevel note; log.c applies the module level to every
+          syslog message.)
+    - Header: `<PRI>Mmm dd HH:MM:SS host tag[pid]: ` as in the other RFC3164
+      catalogs here.
+
+  Typical SIEM handling: a generic syslog parser keys on the tag
+  (`httpd` / `apache2`), so vendor-specific error-log parsers that expect
+  the file layout (bracketed timestamp first) do not see these lines.
+
+format: rfc3164
+transport: [udp_syslog, tcp_syslog]
+
+ocsf:
+  class: process_activity
+  category_uid: 1
+  class_uid: 1007
+
+detections:
+  wazuh:
+    - decoder: apache-errorlog   # 0025-apache_decoders.xml, program_name ^apache2|^httpd
+    - rule_id: 30304             # "Apache: Segmentation fault." — match `exit signal Segmentation Fault`
+      level: 12
+  sigma:
+    - rule: web_apache_segfault  # keyword 'exit signal Segmentation Fault'
+      ref: https://github.com/SigmaHQ/sigma/blob/master/rules/web/product/apache/web_apache_segfault.yml
+  elk_detection: []  # TBD
+  # TBD: Wazuh's 2.4 grouping rules (30301-30303) look for ` [\S+:notice] `
+  # with a leading space; a syslog message body starts with `[core:notice]`,
+  # so whether 30303/30304 fire on this framing is unverified, as is the
+  # capital-F `Segmentation Fault` spelling in both rules.
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 5000
+
+params:
+  hostname: { default: "web01" }
+  # ap_server_argv0: httpd (RHEL family, source builds) or apache2 (Debian/Ubuntu).
+  tag: { default: "httpd" }
+  # syslog facility number; 23 = local7, httpd's default.
+  facility: { default: 23 }
+  tz: { default: "+0000" }
+  mpm: { default: "event", choices: [prefork, event] }
+  signal_names: { default: "apr_builtin", choices: [apr_builtin, sys_siglist] }
+  server_description: { default: "Apache/2.4.72 (Unix)" }
+  # The parent process logs child exits, start-up and shutdown, so one
+  # server keeps one pid (and, under event, one main-thread id) for all of
+  # them. %pT prints the pthread_t value in decimal.
+  parent_pid: { default: 2087 }
+  parent_tid: { default: 140245367813952 }
+  command_line: { default: "/usr/local/apache2/bin/httpd -D FOREGROUND" }
+  coredump_dir: { default: "/usr/local/apache2" }
+  client_pool: { default: ["198.51.100.7", "203.0.113.45", "192.0.2.33"] }
+  kind_weights:
+    default:
+      child_crash:      0.35
+      child_crash_core: 0.10
+      redirect_limit:   0.15
+      command_line:     0.10
+      resuming:         0.15
+      sigterm:          0.15
+  signal_weights:
+    default: { SIGSEGV: 0.60, SIGBUS: 0.10, SIGABRT: 0.15, SIGILL: 0.05, SIGFPE: 0.10 }
+
+fields:
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+    utc_offset: ${params.tz}
+
+  - name: kind
+    type: weighted_choice
+    choices: ${params.kind_weights}
+
+  - name: signal
+    type: weighted_choice
+    choices: ${params.signal_weights}
+
+  - name: child_pid
+    type: int_range
+    min: 10000
+    max: 65535
+
+  # Thread of the worker that handled a request (event MPM only).
+  - name: worker_tid
+    type: int_range
+    min: 139600000000000
+    max: 140737488355327
+
+  - name: client_ip
+    type: choice
+    choices: ${params.client_pool}
+
+  - name: client_port
+    type: int_range
+    min: 1024
+    max: 65535
+
+template: |-
+  {%- set signum = {"SIGILL": 4, "SIGABRT": 6, "SIGBUS": 7, "SIGFPE": 8, "SIGSEGV": 11} -%}
+  {%- set names = {
+        "apr_builtin": {"SIGILL": "Illegal instruction", "SIGABRT": "Abort", "SIGBUS": "Bus error",
+                        "SIGFPE": "Arithmetic exception", "SIGSEGV": "Segmentation fault"},
+        "sys_siglist": {"SIGILL": "Illegal instruction", "SIGABRT": "Aborted", "SIGBUS": "Bus error",
+                        "SIGFPE": "Floating point exception", "SIGSEGV": "Segmentation fault"},
+      }[params.signal_names] -%}
+  {%- set mpm = {
+        "prefork": {"module": "mpm_prefork", "resuming": "AH00163", "sigterm": "AH00169"},
+        "event":   {"module": "mpm_event",   "resuming": "AH00489", "sigterm": "AH00491"},
+      }[params.mpm] -%}
+  {%- set tid = worker_tid if kind == "redirect_limit" else params.parent_tid -%}
+  {%- set exit = "child pid " ~ child_pid ~ " exit signal " ~ names[signal] ~ " (" ~ signum[signal] ~ ")" -%}
+  {%- if kind == "child_crash" -%}
+    {%- set module, severity, level, pid, body = "core", 5, "notice", params.parent_pid, "AH00052: " ~ exit -%}
+  {%- elif kind == "child_crash_core" -%}
+    {%- set module, severity, level, pid, body = "core", 5, "notice", params.parent_pid, "AH00051: " ~ exit ~ ", possible coredump in " ~ params.coredump_dir -%}
+  {%- elif kind == "redirect_limit" -%}
+    {%- set module, severity, level, pid, body = "core", 3, "error", child_pid, "[client " ~ client_ip ~ ":" ~ client_port ~ "] AH00124: Request exceeded the limit of 10 internal redirects due to probable configuration error. Use 'LimitInternalRecursion' to increase the limit if necessary. Use 'LogLevel debug' to get a backtrace." -%}
+  {%- elif kind == "command_line" -%}
+    {%- set module, severity, level, pid, body = "core", 5, "notice", params.parent_pid, "AH00094: Command line: '" ~ params.command_line ~ "'" -%}
+  {%- elif kind == "resuming" -%}
+    {%- set module, severity, level, pid, body = mpm.module, 5, "notice", params.parent_pid, mpm.resuming ~ ": " ~ params.server_description ~ " configured -- resuming normal operations" -%}
+  {%- else -%}
+    {%- set module, severity, level, pid, body = mpm.module, 5, "notice", params.parent_pid, mpm.sigterm ~ ": caught SIGTERM, shutting down" -%}
+  {%- endif -%}
+  <{{ params.facility | int * 8 + severity }}>{{rfc3164_ts}} {{params.hostname}} {{params.tag}}[{{pid}}]: [{{module}}:{{level}}] [pid {{pid}}{% if params.mpm == "event" %}:tid {{tid}}{% endif %}] {{body}}
