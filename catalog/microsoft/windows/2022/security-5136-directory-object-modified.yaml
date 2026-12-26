@@ -26,7 +26,6 @@ description: |
   `operation` selects value_added (%%14674) or value_deleted (%%14675) and
   with it the new or the old value. In user_account_control the new value
   is 4194816 (NORMAL_ACCOUNT + DONT_REQ_PREAUTH) and the old one 512.
-  nTSecurityDescriptor values are written in SDDL form.
 
   For any other modification pin `object_class`, `object_dn`,
   `object_guid`, `attribute`, `attribute_syntax` and `attribute_value`.
@@ -34,6 +33,19 @@ description: |
   Added, with the same OpCorrelationID; to reproduce such a pair render
   once per `operation` with `change`, `op_correlation_id`, `subject_user`
   and `subject_logon_id` pinned to the same values.
+
+  Not everything here is documented by Microsoft:
+    * event.category / event.type are the values Elastic's Windows
+      security integration assigns to 5136. The Winlogbeat 8.14 test data
+      that the sibling samples cite does not cover this event.
+    * task is the audit subcategory name; the event XML gives only the
+      task number, 14081.
+    * nTSecurityDescriptor values: the event page does not say how they
+      are written. A text form (SDDL) is assumed here; the public Sigma
+      rule below also expects text, as it looks for GUID strings inside
+      AttributeValue. The ACL itself is made up for illustration.
+    * the objects, the other old / new values and the GUIDs are examples
+      too; only the Default Domain Policy id is a real well-known one.
 
   Source of truth:
     - Microsoft Learn — 5136(S) A directory service object was modified
@@ -43,6 +55,12 @@ description: |
         https://learn.microsoft.com/en-us/windows/win32/adschema/attributes-all
     - Microsoft Learn — userAccountControl flag values:
         https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties
+    - Elastic integrations — system package, security data stream
+      (event.category / event.type for 5136):
+        https://github.com/elastic/integrations/blob/main/packages/system/data_stream/security/elasticsearch/ingest_pipeline/standard.yml
+    - SigmaHQ — Powerview Add-DomainObjectAcl DCSync AD Extend Right
+      (matches text inside AttributeValue of 5136):
+        https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/security/win_security_account_backdoor_dcsync_rights.yml
 
 format: json
 transport: [tcp_syslog, beats, file]
@@ -187,4 +205,4 @@ fields:
     format: "%b %d %H:%M:%S"
 
 template: |-
-  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":5136,"provider":"Microsoft-Windows-Security-Auditing","action":"A directory service object was modified","category":["iam"],"type":["change"],"outcome":"success"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":5136,"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"Directory Service Changes","keywords":["Audit Success"],"event_data":{"OpCorrelationID":"{{op_correlation_id}}","AppCorrelationID":"-","SubjectUserSid":"{{subject_user_sid}}","SubjectUserName":"{{subject_user}}","SubjectDomainName":"{{params.domain}}","SubjectLogonId":"{{subject_logon_id}}","DSName":"{{params.fqdn_suffix}}","DSType":"%%14676","ObjectDN":"{{object_dn}}","ObjectGUID":"{{object_guid}}","ObjectClass":"{{object_class}}","AttributeLDAPDisplayName":"{{attribute}}","AttributeSyntaxOID":"{{attribute_syntax}}","AttributeValue":"{{attribute_value}}","OperationType":"{{operation_type}}"}}}
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":5136,"provider":"Microsoft-Windows-Security-Auditing","action":"A directory service object was modified","category":["iam","configuration"],"type":["admin","change"],"outcome":"success"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":5136,"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"Directory Service Changes","keywords":["Audit Success"],"event_data":{"OpCorrelationID":"{{op_correlation_id}}","AppCorrelationID":"-","SubjectUserSid":"{{subject_user_sid}}","SubjectUserName":"{{subject_user}}","SubjectDomainName":"{{params.domain}}","SubjectLogonId":"{{subject_logon_id}}","DSName":"{{params.fqdn_suffix}}","DSType":"%%14676","ObjectDN":"{{object_dn}}","ObjectGUID":"{{object_guid}}","ObjectClass":"{{object_class}}","AttributeLDAPDisplayName":"{{attribute}}","AttributeSyntaxOID":"{{attribute_syntax}}","AttributeValue":"{{attribute_value}}","OperationType":"{{operation_type}}"}}}
