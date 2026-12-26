@@ -62,6 +62,21 @@ EVENTS = [
       "ObjectGUID", "ObjectClass", "AttributeLDAPDisplayName", "AttributeSyntaxOID",
       "AttributeValue", "OperationType"]),
 ]
+# ECS event.category / event.type。5136 依 Elastic 的 Windows security pipeline,
+# 其餘依 Winlogbeat security module 的測試資料
+ECS = {
+    4740: (["iam"], ["user", "change"]),
+    4771: (["authentication"], ["start"]),
+    4776: (["authentication"], ["start"]),
+    4728: (["iam"], ["group", "change"]),
+    4732: (["iam"], ["group", "change"]),
+    4756: (["iam"], ["group", "change"]),
+    4722: (["iam"], ["user", "change"]),
+    4724: (["iam"], ["user", "change"]),
+    4725: (["iam"], ["user", "deletion"]),
+    4726: (["iam"], ["user", "deletion"]),
+    5136: (["iam", "configuration"], ["admin", "change"]),
+}
 LOG_TYPES = [LOCKOUT, PREAUTH, NTLM, GROUP, ACCOUNT, DIRECTORY]
 
 
@@ -84,6 +99,7 @@ def test_envelope_and_field_order_match_the_event_schema(
     doc = _doc(log_type, params)
     assert (doc["event"]["code"], doc["winlog"]["event_id"]) == (event_id, event_id)
     assert (doc["event"]["action"], doc["winlog"]["task"]) == (action, task)
+    assert (doc["event"]["category"], doc["event"]["type"]) == ECS[event_id]
     assert list(doc["winlog"]["event_data"]) == fields
     assert all(isinstance(v, str) for v in doc["winlog"]["event_data"].values())
 
