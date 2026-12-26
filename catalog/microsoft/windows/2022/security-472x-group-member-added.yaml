@@ -1,0 +1,161 @@
+vendor: microsoft
+product: windows
+version: "2022"
+log_type: security.group_member_added
+description: |
+  Windows Security Event IDs 4728, 4732 and 4756 (A member was added to a
+  security-enabled global / local / universal group), in the same
+  Winlogbeat-style single-line JSON envelope as the sibling
+  security-4720-account-create.yaml.
+
+  What a detection usually keys on:
+    * TargetUserName / TargetSid — the group (despite the field name);
+      privileged groups are best matched by well-known SID or RID
+    * MemberSid / MemberName — who was added
+    * SubjectUserName — who added them
+
+  `event_id` selects the event; the action text and the default group
+  follow from it:
+
+    event_id  scope      default group      TargetDomainName  TargetSid
+    4728      global     Domain Admins      <domain>          <domain SID>-512
+    4732      local      Administrators     Builtin           S-1-5-32-544
+    4756      universal  Enterprise Admins  <domain>          <domain SID>-519
+
+  The three events share one EventData schema: Microsoft documents 4728
+  and 4756 as identical to 4732 except for the type of group.
+
+  For another group pin `group_name`: it is then treated as a domain group
+  with a made-up RID, unless `group_domain` / `group_sid` are pinned too.
+  MemberName is the member's distinguished name, derived from
+  `member_user` and `fqdn_suffix`; for local groups Windows often writes
+  "-" instead, which can be reproduced by pinning `member_name`.
+
+  Source of truth:
+    - Microsoft Learn — 4732(S) A member was added to a security-enabled
+      local group (event XML, field descriptions):
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4732
+    - Microsoft Learn — Audit Security Group Management (4728 and 4756
+      have no page of their own; this one states that their fields and XML
+      are the same as 4732):
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-security-group-management
+    - Elastic Winlogbeat security module test data (task, keywords,
+      outcome, event category / type as shipped):
+        https://github.com/elastic/beats/tree/8.14/x-pack/winlogbeat/module/security/test/testdata/ingest
+
+format: json
+transport: [tcp_syslog, beats, file]
+
+ocsf:
+  class: group_management
+  category_uid: 3
+  class_uid: 3006
+
+detections:
+  wazuh:
+    - decoder: windows_eventchannel
+  sigma: []
+  elk_detection: []
+
+mythos_alignment:
+  risk_refs: []
+  pa_refs: []
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 3000
+
+params:
+  hostname: { default: "WIN-DC01" }
+  domain:   { default: "LAB" }
+  fqdn_suffix: { default: "lab.local" }
+  domain_sid:
+    default: "S-1-5-21-1111111111-2222222222-3333333333"
+  member_user_pool: { default: ["alice", "bob", "svc_backup"] }
+  subject_user_pool: { default: ["admin", "Administrator", "svc_provision"] }
+  event_id_weights:
+    default: { "4728": 0.40, "4732": 0.40, "4756": 0.20 }
+
+fields:
+  - name: ts_iso
+    type: datetime
+    format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+  - name: hostname
+    type: param
+    param: hostname
+
+  - name: fqdn
+    type: template
+    template: "{{hostname}}.{{params.fqdn_suffix}}"
+
+  - name: event_id
+    type: weighted_choice
+    choices: ${params.event_id_weights}
+
+  # indexing the looked-up entry makes an unknown `event_id` an error
+  # instead of an empty field
+  - name: group_scope
+    type: template
+    template: "{{ {'4728': ['global'], '4732': ['local'], '4756': ['universal']}[event_id][0] }}"
+
+  - name: group_name
+    type: template
+    template: "{{ {'global': 'Domain Admins', 'local': 'Administrators', 'universal': 'Enterprise Admins'}[group_scope] }}"
+
+  - name: group_sid
+    type: template
+    template: >-
+      {%- set builtin = {'Administrators': 'S-1-5-32-544'} -%}
+      {%- set rid = {'Domain Admins': 512, 'Enterprise Admins': 519} -%}
+      {{ builtin[group_name] if group_name in builtin else params.domain_sid ~ '-' ~ rid.get(group_name, 2100 + group_name | length) }}
+
+  - name: group_domain
+    type: template
+    template: "{{ 'Builtin' if group_sid.startswith('S-1-5-32-') else params.domain }}"
+
+  - name: member_user
+    type: choice
+    choices: ${params.member_user_pool}
+
+  # One RID per account so the same user always carries the same SID:
+  # 500 for the built-in Administrator, otherwise by position in the pool.
+  - name: member_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.member_user_pool] if params.member_user_pool is string else params.member_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if member_user == 'Administrator' else 1104 + (pool.index(member_user) if member_user in pool else member_user | length) }}
+
+  - name: member_name
+    type: template
+    template: "CN={{member_user}},CN=Users,DC={{ params.fqdn_suffix | replace('.', ',DC=') }}"
+
+  - name: subject_user
+    type: choice
+    choices: ${params.subject_user_pool}
+
+  - name: subject_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.subject_user_pool] if params.subject_user_pool is string else params.subject_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if subject_user == 'Administrator' else 1604 + (pool.index(subject_user) if subject_user in pool else subject_user | length) }}
+
+  - name: subject_logon_id_dec
+    type: int_range
+    min: 65536
+    max: 16777215
+
+  - name: subject_logon_id
+    type: template
+    template: "0x{{ '%x' | format(subject_logon_id_dec | int) }}"
+
+  - name: pri
+    type: fixed
+    value: 134                              # local0.info
+
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+
+template: |-
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":{{event_id}},"provider":"Microsoft-Windows-Security-Auditing","action":"A member was added to a security-enabled {{group_scope}} group","category":["iam"],"type":["group","change"],"outcome":"success"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":{{event_id}},"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"Security Group Management","keywords":["Audit Success"],"event_data":{"MemberName":"{{member_name}}","MemberSid":"{{member_user_sid}}","TargetUserName":"{{group_name}}","TargetDomainName":"{{group_domain}}","TargetSid":"{{group_sid}}","SubjectUserSid":"{{subject_user_sid}}","SubjectUserName":"{{subject_user}}","SubjectDomainName":"{{params.domain}}","SubjectLogonId":"{{subject_logon_id}}","PrivilegeList":"-"}}}
