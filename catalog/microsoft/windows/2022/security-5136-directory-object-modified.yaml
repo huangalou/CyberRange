@@ -44,8 +44,9 @@ description: |
       are written. A text form (SDDL) is assumed here; the public Sigma
       rule below also expects text, as it looks for GUID strings inside
       AttributeValue. The ACL itself is made up for illustration.
-    * the objects, the other old / new values and the GUIDs are examples
-      too; only the Default Domain Policy id is a real well-known one.
+    * the objects, the other old / new values and the object GUIDs are
+      examples too; the Default Domain Policy id in the DN is the real
+      well-known one.
 
   Source of truth:
     - Microsoft Learn — 5136(S) A directory service object was modified

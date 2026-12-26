@@ -89,8 +89,10 @@ fields:
     type: choice
     choices: ${params.target_user_pool}
 
-  # One RID per account so the same user always carries the same SID:
-  # 500 for the built-in Administrator, otherwise by position in the pool.
+  # RID: 500 for the built-in Administrator, otherwise 1104 plus the name's
+  # position in `target_user_pool`, or its length when it is not in the pool.
+  # So pinned names of equal length, or pools of one name each, share a
+  # SID; to keep them apart pin `target_user_sid` along with the name.
   - name: target_user_sid
     type: template
     template: >-
