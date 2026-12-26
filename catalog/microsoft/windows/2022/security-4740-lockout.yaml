@@ -1,0 +1,101 @@
+vendor: microsoft
+product: windows
+version: "2022"
+log_type: security.event_id_4740
+description: |
+  Windows Security Event ID 4740 (A user account was locked out), in the
+  same Winlogbeat-style single-line JSON envelope as the sibling
+  security-4625-logon-failure.yaml.
+
+  What a detection usually keys on:
+    * TargetUserName / TargetSid — the account that was locked
+    * the caller computer — where the failed attempts came from
+    * many different accounts locked in a short window (spraying)
+
+  The "Caller Computer Name" that Event Viewer shows has no EventData
+  field of its own: it is carried in TargetDomainName, so that field holds
+  a computer name here, not the account's domain. Pin it with
+  `caller_computer`. The event carries no source IP address.
+
+  The lockout is performed by the system itself, so on a domain controller
+  Subject is SYSTEM (S-1-5-18, logon id 0x3e7) under the computer account
+  "<hostname>$"; those values are derived from `hostname` and `domain`.
+
+  Source of truth:
+    - Microsoft Learn — 4740(S) A user account was locked out (event XML,
+      field descriptions):
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4740
+    - Elastic Winlogbeat security module test data (task, keywords,
+      outcome, event category / type as shipped):
+        https://github.com/elastic/beats/tree/8.14/x-pack/winlogbeat/module/security/test/testdata/ingest
+
+format: json
+transport: [tcp_syslog, beats, file]
+
+ocsf:
+  class: account_change
+  category_uid: 3
+  class_uid: 3001
+
+detections:
+  wazuh:
+    - decoder: windows_eventchannel
+  sigma: []
+  elk_detection: []
+
+mythos_alignment:
+  risk_refs: []
+  pa_refs: []
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 3000
+
+params:
+  hostname: { default: "WIN-DC01" }
+  domain:   { default: "LAB" }
+  fqdn_suffix: { default: "lab.local" }
+  domain_sid:
+    default: "S-1-5-21-1111111111-2222222222-3333333333"
+  target_user_pool: { default: ["alice", "bob", "svc_backup"] }
+  caller_computer_pool: { default: ["WS-FINANCE-01", "WS-DEV-07", "RDP-JUMP-01"] }
+
+fields:
+  - name: ts_iso
+    type: datetime
+    format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+  - name: hostname
+    type: param
+    param: hostname
+
+  - name: fqdn
+    type: template
+    template: "{{hostname}}.{{params.fqdn_suffix}}"
+
+  - name: target_user
+    type: choice
+    choices: ${params.target_user_pool}
+
+  # One RID per account so the same user always carries the same SID:
+  # 500 for the built-in Administrator, otherwise by position in the pool.
+  - name: target_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.target_user_pool] if params.target_user_pool is string else params.target_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if target_user == 'Administrator' else 1104 + (pool.index(target_user) if target_user in pool else target_user | length) }}
+
+  - name: caller_computer
+    type: choice
+    choices: ${params.caller_computer_pool}
+
+  - name: pri
+    type: fixed
+    value: 134                              # local0.info
+
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+
+template: |-
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":4740,"provider":"Microsoft-Windows-Security-Auditing","action":"A user account was locked out","category":["iam"],"type":["user","change"],"outcome":"success"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":4740,"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"User Account Management","keywords":["Audit Success"],"event_data":{"TargetUserName":"{{target_user}}","TargetDomainName":"{{caller_computer}}","TargetSid":"{{target_user_sid}}","SubjectUserSid":"S-1-5-18","SubjectUserName":"{{hostname}}$","SubjectDomainName":"{{params.domain}}","SubjectLogonId":"0x3e7"}}}

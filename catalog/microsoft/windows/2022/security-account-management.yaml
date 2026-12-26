@@ -1,0 +1,151 @@
+vendor: microsoft
+product: windows
+version: "2022"
+log_type: security.account_management
+description: |
+  Windows Security Event IDs 4722, 4724, 4725 and 4726 (user account
+  enabled / password reset attempt / disabled / deleted), in the same
+  Winlogbeat-style single-line JSON envelope as the sibling
+  security-4720-account-create.yaml.
+
+  What a detection usually keys on:
+    * TargetUserName / TargetSid — the account that was changed
+    * SubjectUserName — who changed it
+    * sequences on one target account, such as created → deleted in a
+      short window, or a dormant account enabled and its password reset
+
+  `event_id` selects the event; the action text, event.type and the field
+  set follow from it:
+
+    event_id  action                                              PrivilegeList
+    4722      A user account was enabled                          no
+    4724      An attempt was made to reset an account's password  no
+    4725      A user account was disabled                         no
+    4726      A user account was deleted                          yes
+
+  The first seven EventData fields are the same for all four; only 4726
+  has the trailing PrivilegeList. Windows also writes 4724 as Audit
+  Failure when the new password does not meet the password policy; this
+  sample only produces the Audit Success form.
+
+  Source of truth (event XML and field descriptions on Microsoft Learn):
+    - 4722(S) A user account was enabled:
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4722
+    - 4724(S, F) An attempt was made to reset an account's password:
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4724
+    - 4725(S) A user account was disabled:
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4725
+    - 4726(S) A user account was deleted:
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726
+    - Elastic Winlogbeat security module test data (task, keywords,
+      outcome, event category / type as shipped):
+        https://github.com/elastic/beats/tree/8.14/x-pack/winlogbeat/module/security/test/testdata/ingest
+
+format: json
+transport: [tcp_syslog, beats, file]
+
+ocsf:
+  class: account_change
+  category_uid: 3
+  class_uid: 3001
+
+detections:
+  wazuh:
+    - decoder: windows_eventchannel
+  sigma: []
+  elk_detection: []
+
+mythos_alignment:
+  risk_refs: []
+  pa_refs: []
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 3000
+
+params:
+  hostname: { default: "WIN-DC01" }
+  domain:   { default: "LAB" }
+  fqdn_suffix: { default: "lab.local" }
+  domain_sid:
+    default: "S-1-5-21-1111111111-2222222222-3333333333"
+  target_user_pool: { default: ["alice", "bob", "svc_backup"] }
+  subject_user_pool: { default: ["admin", "Administrator", "svc_provision"] }
+  event_id_weights:
+    default: { "4722": 0.25, "4724": 0.35, "4725": 0.25, "4726": 0.15 }
+
+fields:
+  - name: ts_iso
+    type: datetime
+    format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+  - name: hostname
+    type: param
+    param: hostname
+
+  - name: fqdn
+    type: template
+    template: "{{hostname}}.{{params.fqdn_suffix}}"
+
+  - name: event_id
+    type: weighted_choice
+    choices: ${params.event_id_weights}
+
+  # indexing the looked-up entry makes an unknown `event_id` an error
+  # instead of an empty field
+  - name: action
+    type: template
+    template: >-
+      {%- set events = {
+        '4722': ["A user account was enabled"],
+        '4724': ["An attempt was made to reset an account's password"],
+        '4725': ["A user account was disabled"],
+        '4726': ["A user account was deleted"]} -%}
+      {{ events[event_id][0] }}
+
+  # ECS event.type as set by the Winlogbeat security module
+  - name: change_type
+    type: template
+    template: "{{ 'deletion' if event_id in ['4725', '4726'] else 'change' }}"
+
+  - name: target_user
+    type: choice
+    choices: ${params.target_user_pool}
+
+  # One RID per account so the same user always carries the same SID:
+  # 500 for the built-in Administrator, otherwise by position in the pool.
+  - name: target_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.target_user_pool] if params.target_user_pool is string else params.target_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if target_user == 'Administrator' else 1104 + (pool.index(target_user) if target_user in pool else target_user | length) }}
+
+  - name: subject_user
+    type: choice
+    choices: ${params.subject_user_pool}
+
+  - name: subject_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.subject_user_pool] if params.subject_user_pool is string else params.subject_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if subject_user == 'Administrator' else 1604 + (pool.index(subject_user) if subject_user in pool else subject_user | length) }}
+
+  - name: subject_logon_id_dec
+    type: int_range
+    min: 65536
+    max: 16777215
+
+  - name: subject_logon_id
+    type: template
+    template: "0x{{ '%x' | format(subject_logon_id_dec | int) }}"
+
+  - name: pri
+    type: fixed
+    value: 134                              # local0.info
+
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+
+template: |-
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":{{event_id}},"provider":"Microsoft-Windows-Security-Auditing","action":"{{action}}","category":["iam"],"type":["user","{{change_type}}"],"outcome":"success"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":{{event_id}},"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"User Account Management","keywords":["Audit Success"],"event_data":{"TargetUserName":"{{target_user}}","TargetDomainName":"{{params.domain}}","TargetSid":"{{target_user_sid}}","SubjectUserSid":"{{subject_user_sid}}","SubjectUserName":"{{subject_user}}","SubjectDomainName":"{{params.domain}}","SubjectLogonId":"{{subject_logon_id}}"{% if event_id == '4726' %},"PrivilegeList":"-"{% endif %}}}}

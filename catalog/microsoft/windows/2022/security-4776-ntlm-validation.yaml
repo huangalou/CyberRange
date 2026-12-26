@@ -1,0 +1,115 @@
+vendor: microsoft
+product: windows
+version: "2022"
+log_type: security.event_id_4776
+description: |
+  Windows Security Event ID 4776 (The computer attempted to validate the
+  credentials for an account), in the same Winlogbeat-style single-line
+  JSON envelope as the sibling security-4625-logon-failure.yaml. It is
+  written for NTLM validation, on the computer that is authoritative for
+  the account (the domain controller for domain accounts), for both
+  successful and failed attempts.
+
+  What a detection usually keys on:
+    * TargetUserName + Workstation — who was tried, from which computer
+      (a name only: the event has no source IP address and does not say
+      which server was being accessed)
+    * Status — 0x0 for success, otherwise why it failed
+
+  `result` selects the Status code:
+
+    result            Status      meaning
+    success           0x0         no errors
+    bad_password      0xc000006a  misspelled or bad password
+    unknown_user      0xc0000064  user name does not exist
+    account_disabled  0xc0000072  account disabled by administrator
+    locked_out        0xc0000234  account locked
+
+  keywords and event.outcome are derived from the status code, so they
+  stay consistent when `status` is pinned to another code from the
+  reference page (for example 0xc0000071, expired password).
+
+  Source of truth:
+    - Microsoft Learn — 4776(S, F) The computer attempted to validate the
+      credentials for an account (event XML, error codes):
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4776
+    - Elastic Winlogbeat security module test data (task, keywords,
+      outcome, event category / type as shipped):
+        https://github.com/elastic/beats/tree/8.14/x-pack/winlogbeat/module/security/test/testdata/ingest
+
+format: json
+transport: [tcp_syslog, beats, file]
+
+ocsf:
+  class: authentication
+  category_uid: 3
+  class_uid: 3002
+
+detections:
+  wazuh:
+    - decoder: windows_eventchannel
+  sigma: []
+  elk_detection: []
+
+mythos_alignment:
+  risk_refs: []
+  pa_refs: []
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 3000
+
+params:
+  hostname: { default: "WIN-DC01" }
+  domain:   { default: "LAB" }
+  fqdn_suffix: { default: "lab.local" }
+  target_user_pool: { default: ["alice", "bob", "svc_backup"] }
+  workstation_pool: { default: ["WS-FINANCE-01", "WS-DEV-07", "RDP-JUMP-01"] }
+  result_weights:
+    default: { success: 0.60, bad_password: 0.25, unknown_user: 0.07, account_disabled: 0.03, locked_out: 0.05 }
+
+fields:
+  - name: ts_iso
+    type: datetime
+    format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+  - name: hostname
+    type: param
+    param: hostname
+
+  - name: fqdn
+    type: template
+    template: "{{hostname}}.{{params.fqdn_suffix}}"
+
+  - name: target_user
+    type: choice
+    choices: ${params.target_user_pool}
+
+  - name: workstation
+    type: choice
+    choices: ${params.workstation_pool}
+
+  - name: result
+    type: weighted_choice
+    choices: ${params.result_weights}
+
+  # indexing the looked-up entry makes an unknown `result` an error
+  # instead of an empty field
+  - name: status
+    type: template
+    template: "{{ {'success': ['0x0'], 'bad_password': ['0xc000006a'], 'unknown_user': ['0xc0000064'], 'account_disabled': ['0xc0000072'], 'locked_out': ['0xc0000234']}[result][0] }}"
+
+  - name: outcome
+    type: template
+    template: "{{ 'success' if status == '0x0' else 'failure' }}"
+
+  - name: pri
+    type: fixed
+    value: 134                              # local0.info
+
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+
+template: |-
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":4776,"provider":"Microsoft-Windows-Security-Auditing","action":"The computer attempted to validate the credentials for an account","category":["authentication"],"type":["start"],"outcome":"{{outcome}}"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":4776,"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"Credential Validation","keywords":["Audit {{outcome | capitalize}}"],"event_data":{"PackageName":"MICROSOFT_AUTHENTICATION_PACKAGE_V1_0","TargetUserName":"{{target_user}}","Workstation":"{{workstation}}","Status":"{{status}}"}}}

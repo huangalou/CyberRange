@@ -1,0 +1,136 @@
+vendor: microsoft
+product: windows
+version: "2022"
+log_type: security.event_id_4771
+description: |
+  Windows Security Event ID 4771 (Kerberos pre-authentication failed), in
+  the same Winlogbeat-style single-line JSON envelope as the sibling
+  security-4625-logon-failure.yaml. Written only on domain controllers and
+  only for failures, so keywords is always Audit Failure.
+
+  What a detection usually keys on:
+    * TargetUserName + IpAddress — who was tried, from where
+    * Status — why it failed; 0x18 (wrong password) in volume is the
+      Kerberos counterpart of a 4625 brute force or spray
+    * PreAuthType — 2 is normal password authentication
+
+  `failure` selects a consistent Status / PreAuthType pair:
+
+    failure                Status  PreAuthType  meaning
+    bad_password           0x18    2            KDC_ERR_PREAUTH_FAILED
+    client_revoked         0x12    0            KDC_ERR_CLIENT_REVOKED
+    smartcard_unsupported  0x10    15           KDC_ERR_PADATA_TYPE_NOSUPP
+
+  Pin `failure`, not Status / PreAuthType individually. The code meanings
+  and the smartcard_unsupported pair are as given on the reference page;
+  the client_revoked pair is the one in Elastic's captured sample.
+
+  IpAddress is derived from `src_pool`: IPv4 addresses are written in the
+  IPv6-mapped form ("::ffff:192.0.2.1"), IPv6 addresses as they are. The
+  three Cert* fields are part of the event but always empty for 4771; they
+  are kept here as empty strings, while Winlogbeat itself drops EventData
+  fields that have no value.
+
+  Source of truth:
+    - Microsoft Learn — 4771(F) Kerberos pre-authentication failed (event
+      XML, failure codes, pre-authentication types):
+        https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4771
+    - Elastic Winlogbeat security module test data (task, keywords,
+      outcome, event category / type as shipped; client_revoked pair):
+        https://github.com/elastic/beats/tree/8.14/x-pack/winlogbeat/module/security/test/testdata/ingest
+
+format: json
+transport: [tcp_syslog, beats, file]
+
+ocsf:
+  class: authentication
+  category_uid: 3
+  class_uid: 3002
+
+detections:
+  wazuh:
+    - decoder: windows_eventchannel
+  sigma: []
+  elk_detection: []
+
+mythos_alignment:
+  risk_refs: []
+  pa_refs: []
+
+regression:
+  baseline_alert_count: 0
+  baseline_ttd_ms: 3000
+
+params:
+  hostname: { default: "WIN-DC01" }
+  domain:   { default: "LAB" }
+  fqdn_suffix: { default: "lab.local" }
+  domain_sid:
+    default: "S-1-5-21-1111111111-2222222222-3333333333"
+  target_user_pool: { default: ["alice", "bob", "svc_backup"] }
+  src_pool: { default: ["198.51.100.23", "198.51.100.77", "203.0.113.9"] }
+  failure_weights:
+    default: { bad_password: 0.80, client_revoked: 0.15, smartcard_unsupported: 0.05 }
+
+fields:
+  - name: ts_iso
+    type: datetime
+    format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+  - name: hostname
+    type: param
+    param: hostname
+
+  - name: fqdn
+    type: template
+    template: "{{hostname}}.{{params.fqdn_suffix}}"
+
+  - name: target_user
+    type: choice
+    choices: ${params.target_user_pool}
+
+  # One RID per account so the same user always carries the same SID:
+  # 500 for the built-in Administrator, otherwise by position in the pool.
+  - name: target_user_sid
+    type: template
+    template: >-
+      {%- set pool = [params.target_user_pool] if params.target_user_pool is string else params.target_user_pool -%}
+      {{params.domain_sid}}-{{ 500 if target_user == 'Administrator' else 1104 + (pool.index(target_user) if target_user in pool else target_user | length) }}
+
+  - name: failure
+    type: weighted_choice
+    choices: ${params.failure_weights}
+
+  # indexing the looked-up pair makes an unknown `failure` an error
+  # instead of an empty field
+  - name: status
+    type: template
+    template: "{{ {'bad_password': ['0x18', '2'], 'client_revoked': ['0x12', '0'], 'smartcard_unsupported': ['0x10', '15']}[failure][0] }}"
+
+  - name: preauth_type
+    type: template
+    template: "{{ {'bad_password': ['0x18', '2'], 'client_revoked': ['0x12', '0'], 'smartcard_unsupported': ['0x10', '15']}[failure][1] }}"
+
+  - name: src_ip
+    type: choice
+    choices: ${params.src_pool}
+
+  - name: ip_address
+    type: template
+    template: "{{ src_ip if ':' in src_ip else '::ffff:' ~ src_ip }}"
+
+  - name: ip_port
+    type: int_range
+    min: 49152
+    max: 65535
+
+  - name: pri
+    type: fixed
+    value: 134                              # local0.info
+
+  - name: rfc3164_ts
+    type: datetime
+    format: "%b %d %H:%M:%S"
+
+template: |-
+  <{{pri}}>{{rfc3164_ts}} {{hostname}} {"@timestamp":"{{ts_iso}}","event":{"code":4771,"provider":"Microsoft-Windows-Security-Auditing","action":"Kerberos pre-authentication failed","category":["authentication"],"type":["start"],"outcome":"failure"},"host":{"name":"{{hostname}}","hostname":"{{hostname}}"},"winlog":{"channel":"Security","event_id":4771,"provider_name":"Microsoft-Windows-Security-Auditing","provider_guid":"{54849625-5478-4994-A5BA-3E3B0328C30D}","computer_name":"{{fqdn}}","task":"Kerberos Authentication Service","keywords":["Audit Failure"],"event_data":{"TargetUserName":"{{target_user}}","TargetSid":"{{target_user_sid}}","ServiceName":"krbtgt/{{params.domain}}","TicketOptions":"0x40810010","Status":"{{status}}","PreAuthType":"{{preauth_type}}","IpAddress":"{{ip_address}}","IpPort":"{{ip_port}}","CertIssuerName":"","CertSerialNumber":"","CertThumbprint":""}}}
